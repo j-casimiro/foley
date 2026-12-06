@@ -1,7 +1,7 @@
-import { parseArrangement } from './arrangement';
+import { parseColor, randomColor } from './colors';
 import { clampGroup } from './groups';
 import { clamp } from './levels';
-import { KEY_MODES, MAX_FILE_VOLUME, MAX_MASTER_VOLUME, type KeyMode, type Keymap, type SlotSettings } from './types';
+import { FADE_MAX, FADE_MIN, KEY_MODES, MAX_FILE_VOLUME, MAX_MASTER_VOLUME, type KeyMode, type Keymap, type SlotSettings } from './types';
 
 const SLOT_ID = /^(Shift\+)?[A-Za-z0-9]+$/;
 
@@ -17,7 +17,7 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
-function parseSlot(raw: unknown): SlotSettings | null {
+function parseSlot(raw: unknown, rand: () => number): SlotSettings | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.file !== 'string' || r.file === '') return null;
@@ -35,14 +35,20 @@ function parseSlot(raw: unknown): SlotSettings | null {
     end,
     loop: r.loop === true,
     group: clampGroup(r.group),
+    kills: clampGroup(r.kills),
+    fadeOut: r.fadeOut === true,
+    fadeSeconds: clamp(num(r.fadeSeconds, 1), FADE_MIN, FADE_MAX),
+    color: parseColor(r.color) ?? randomColor(rand),
   };
 }
 
 /**
  * Parses a keymap file. Throws on unreadable files; repairs or drops bad
  * individual values so one broken slot never blocks loading the whole board.
+ * Older boards: keys without a colour get a random one; the old on-screen
+ * tile arrangement is dropped (sounds always stayed on their keys).
  */
-export function parseKeymap(text: string): Keymap {
+export function parseKeymap(text: string, rand: () => number = Math.random): Keymap {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -57,7 +63,7 @@ export function parseKeymap(text: string): Keymap {
   if (typeof r.slots === 'object' && r.slots !== null) {
     for (const [id, value] of Object.entries(r.slots)) {
       if (!SLOT_ID.test(id)) continue;
-      const slot = parseSlot(value);
+      const slot = parseSlot(value, rand);
       if (slot) slots[id] = slot;
     }
   }
@@ -66,6 +72,5 @@ export function parseKeymap(text: string): Keymap {
     version: 1,
     masterVolume: clamp(num(r.masterVolume, 100), 0, MAX_MASTER_VOLUME),
     slots,
-    arrangement: parseArrangement(r.arrangement),
   };
 }

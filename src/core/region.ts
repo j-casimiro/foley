@@ -42,3 +42,20 @@ export function clampRegion(start: number, end: number | null, duration: number)
   }
   return { start: s, end: e, adjusted };
 }
+
+type Span = Pick<Region, 'start' | 'end'>;
+
+/** Where in the file a voice is, `elapsed` seconds after it started at region.start. */
+export function playPosition(elapsed: number, region: Span, loop: boolean): number {
+  const len = region.end - region.start;
+  if (len <= 0) return region.start;
+  if (!loop) return Math.min(region.end, region.start + Math.max(0, elapsed));
+  return region.start + (Math.max(0, elapsed) % len);
+}
+
+/** Seconds until the current pass of a looping voice reaches region.end. */
+export function timeToRegionEnd(elapsed: number, region: Span): number {
+  const len = region.end - region.start;
+  if (len <= 0) return 0;
+  return len - (Math.max(0, elapsed) % len);
+}

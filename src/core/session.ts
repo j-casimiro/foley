@@ -1,9 +1,9 @@
-import { swapTiles } from './arrangement';
+import { parseColor, randomColor } from './colors';
 import { clampGroup } from './groups';
 import { parseKeymap, serializeKeymap } from './keymap';
 import { clamp } from './levels';
 import { applyPreset, type SlotPreset } from './presets';
-import { defaultSlot, emptyKeymap, KEY_MODES, MAX_FILE_VOLUME, MAX_MASTER_VOLUME, slotId, type Keymap, type SlotSettings } from './types';
+import { defaultSlot, emptyKeymap, FADE_MAX, FADE_MIN, KEY_MODES, MAX_FILE_VOLUME, MAX_MASTER_VOLUME, slotId, type Keymap, type SlotSettings } from './types';
 
 export type BoardSource = { kind: 'file'; path: string } | { kind: 'board'; name: string } | null;
 
@@ -42,40 +42,40 @@ export class BoardSession {
   keymap: Keymap = emptyKeymap();
   source: BoardSource = null;
   dirty = false;
-  /** Snapshots taken before structural edits (assign, clear, move, copy), newest last. */
-  private history: Pick<Keymap, 'slots' | 'arrangement'>[] = [];
+  /** Snapshots of the slots taken before structural edits (assign, clear, move), newest last. */
+  private history: Keymap['slots'][] = [];
   private static readonly MAX_UNDO = 50;
 
+  /** `rand` picks colours for new sounds (injectable for tests). */
+  constructor(private readonly rand: () => number = Math.random) {}
+
   private remember(): void {
-    this.history.push(structuredClone({ slots: this.keymap.slots, arrangement: this.keymap.arrangement }));
+    this.history.push(structuredClone(this.keymap.slots));
     if (this.history.length > BoardSession.MAX_UNDO) this.history.shift();
   }
 
-  /** Revert the last assign/clear/move/copy. Returns false when there is nothing to undo. */
+  /** Revert the last assign/clear/move. Returns false when there is nothing to undo. */
   undo(): boolean {
     const prev = this.history.pop();
     if (!prev) return false;
-    this.keymap.slots = prev.slots;
-    this.keymap.arrangement = prev.arrangement;
+    this.keymap.slots = prev;
     this.dirty = true;
     return true;
   }
 
-  /** Drag-and-drop on the board: swap where two tiles are shown (sounds stay on their keys). */
-  swapTiles(a: string, b: string): boolean {
-    const next = swapTiles(this.keymap.arrangement, a, b);
-    if (next === this.keymap.arrangement) return false;
+  /** Drag-and-drop: move a key's sound (with its settings) to another key on the same layer; swaps if that key has one. */
+  moveSound(from: string, to: string, shift: boolean): boolean {
+    const a = slotId(from, shift);
+    const b = slotId(to, shift);
+    const moving = this.keymap.slots[a];
+    if (!moving || a === b) return false;
     this.remember();
-    this.keymap.arrangement = next;
+    const other = this.keymap.slots[b];
+    this.keymap.slots[b] = moving;
+    if (other) this.keymap.slots[a] = other;
+    else delete this.keymap.slots[a];
     this.dirty = true;
     return true;
-  }
-
-  resetArrangement(): void {
-    if (Object.keys(this.keymap.arrangement).length === 0) return;
-    this.remember();
-    this.keymap.arrangement = {};
-    this.dirty = true;
   }
 
   slot(id: string): SlotSettings | undefined {
@@ -92,7 +92,7 @@ export class BoardSession {
     const id = slotId(code, shift);
     this.remember();
     const prev = this.keymap.slots[id];
-    const fresh = defaultSlot(path, stem(path));
+    const fresh = defaultSlot(path, stem(path), randomColor(this.rand));
     this.keymap.slots[id] = prev ? { ...prev, file: path, name: fresh.name, start: 0, end: null } : fresh;
     this.dirty = true;
     return id;
@@ -113,6 +113,11 @@ export class BoardSession {
     else if (finite(patch.end)) next.end = Math.max(0, patch.end);
     if (typeof patch.loop === 'boolean') next.loop = patch.loop;
     if (finite(patch.group)) next.group = clampGroup(patch.group);
+    if (finite(patch.kills)) next.kills = clampGroup(patch.kills);
+    if (typeof patch.fadeOut === 'boolean') next.fadeOut = patch.fadeOut;
+    if (finite(patch.fadeSeconds)) next.fadeSeconds = clamp(patch.fadeSeconds, FADE_MIN, FADE_MAX);
+    const color = parseColor(patch.color);
+    if (color) next.color = color;
 
     this.keymap.slots[id] = next;
     this.dirty = true;
@@ -171,7 +176,7 @@ export class BoardSession {
 
   /** Throws if the text isn't a readable keymap. */
   restoreAutosave(text: string): void {
-    const keymap = parseKeymap(text);
+    const keymap = parseKeymap(text, this.rand);
     const session = (JSON.parse(text) as { session?: { source?: unknown; dirty?: unknown } }).session;
     this.keymap = keymap;
     this.history = [];

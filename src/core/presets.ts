@@ -1,16 +1,16 @@
 import { clampGroup } from './groups';
 import { clamp } from './levels';
-import { KEY_MODES, MAX_FILE_VOLUME, type KeyMode, type SlotSettings } from './types';
+import { FADE_MAX, FADE_MIN, KEY_MODES, MAX_FILE_VOLUME, type KeyMode, type SlotSettings } from './types';
 
 /** A named set of key settings that can be applied to any key (no sound file). */
-export type SlotPreset = { name: string } & Omit<SlotSettings, 'file' | 'name'>;
+export type SlotPreset = { name: string } & Omit<SlotSettings, 'file' | 'name' | 'color'>;
 
 export function presetFromSlot(name: string, s: SlotSettings): SlotPreset {
-  return { name, mode: s.mode, volume: s.volume, pan: s.pan, start: s.start, end: s.end, loop: s.loop, group: s.group };
+  return { name, mode: s.mode, volume: s.volume, pan: s.pan, start: s.start, end: s.end, loop: s.loop, group: s.group, kills: s.kills, fadeOut: s.fadeOut, fadeSeconds: s.fadeSeconds };
 }
 
 export function applyPreset(target: SlotSettings, p: SlotPreset): SlotSettings {
-  return { ...target, mode: p.mode, volume: p.volume, pan: p.pan, start: p.start, end: p.end, loop: p.loop, group: p.group };
+  return { ...target, mode: p.mode, volume: p.volume, pan: p.pan, start: p.start, end: p.end, loop: p.loop, group: p.group, kills: p.kills, fadeOut: p.fadeOut, fadeSeconds: p.fadeSeconds };
 }
 
 /** Insert or replace (same name, ignoring case); returns a new list sorted by name. */
@@ -54,6 +54,9 @@ export function parsePresets(text: string): SlotPreset[] {
       end: typeof p.end === 'number' && Number.isFinite(p.end) ? Math.max(0, p.end) : null,
       loop: p.loop === true,
       group: clampGroup(p.group),
+      kills: clampGroup(p.kills),
+      fadeOut: p.fadeOut === true,
+      fadeSeconds: clamp(num(p.fadeSeconds, 1), FADE_MIN, FADE_MAX),
     });
   }
   return out;

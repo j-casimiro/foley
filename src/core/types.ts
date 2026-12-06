@@ -1,7 +1,9 @@
-/** How a key reacts to press/release. */
-export type KeyMode = 'oneshot' | 'hold' | 'toggle';
+import { KEY_COLORS } from './colors';
 
-export const KEY_MODES: readonly KeyMode[] = ['oneshot', 'hold', 'toggle'];
+/** How a key reacts to press/release. Sustain layers a new copy on every press. */
+export type KeyMode = 'oneshot' | 'hold' | 'toggle' | 'sustain';
+
+export const KEY_MODES: readonly KeyMode[] = ['oneshot', 'hold', 'toggle', 'sustain'];
 
 /** Settings for one sound slot (a key, or Shift+key). */
 export interface SlotSettings {
@@ -22,7 +24,18 @@ export interface SlotSettings {
   loop: boolean;
   /** Exclusive group, 0 = none; starting a key stops the others in its group. */
   group: number;
+  /** Autokill: when played, stop every key in this group (0 = none). */
+  kills: number;
+  /** Fade out when stopped, instead of a quick cut. */
+  fadeOut: boolean;
+  /** Fade-out length in seconds (FADE_MIN..FADE_MAX). */
+  fadeSeconds: number;
+  /** Key colour, "#rrggbb". */
+  color: string;
 }
+
+export const FADE_MIN = 0.1;
+export const FADE_MAX = 10;
 
 export interface Keymap {
   version: 1;
@@ -30,8 +43,6 @@ export interface Keymap {
   masterVolume: number;
   /** Keyed by slot id: "KeyA" or "Shift+KeyA" (KeyboardEvent.code). */
   slots: Record<string, SlotSettings>;
-  /** On-screen tile arrangement (tile code -> position code); {} = standard keyboard. */
-  arrangement: Record<string, string>;
 }
 
 export const MAX_FILE_VOLUME = 300;
@@ -42,9 +53,9 @@ export function slotId(code: string, shift: boolean): string {
 }
 
 export function emptyKeymap(): Keymap {
-  return { version: 1, masterVolume: 100, slots: {}, arrangement: {} };
+  return { version: 1, masterVolume: 100, slots: {} };
 }
 
-export function defaultSlot(file: string, name: string): SlotSettings {
-  return { file, name, mode: 'oneshot', volume: 100, pan: 0, start: 0, end: null, loop: false, group: 0 };
+export function defaultSlot(file: string, name: string, color: string = KEY_COLORS[0]!): SlotSettings {
+  return { file, name, mode: 'oneshot', volume: 100, pan: 0, start: 0, end: null, loop: false, group: 0, kills: 0, fadeOut: false, fadeSeconds: 1, color };
 }

@@ -30,6 +30,7 @@ export class KeyController {
 
     switch (mode) {
       case 'oneshot':
+      case 'sustain': // the engine layers a new copy instead of restarting
         this.player.start(id);
         break;
       case 'hold':
@@ -48,6 +49,14 @@ export class KeyController {
     const id = this.held.get(code);
     if (id === undefined) return;
     this.held.delete(code);
+    this.player.stop(id);
+  }
+
+  /** Alt + key: stop that slot whatever its mode. */
+  stopKey(code: string, shift: boolean): void {
+    const id = slotId(code, shift);
+    if (!this.modeOf(id)) return;
+    if (this.held.get(code) === id) this.held.delete(code);
     this.player.stop(id);
   }
 
