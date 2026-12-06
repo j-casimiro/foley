@@ -3,7 +3,7 @@ import { clampRegion } from '../../core/region';
 import { waveformPeaks } from '../../core/waveform';
 import { useStore } from '../store-context';
 
-const HEIGHT = 80;
+const HEIGHT = 88;
 /** Smallest trim (seconds) the handles can be pulled to. */
 const MIN_GAP = 0.01;
 

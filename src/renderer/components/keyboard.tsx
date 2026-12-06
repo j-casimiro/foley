@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { GRID_COLS, GRID_ROWS, KEYBOARD, UNIT, type KeyDef } from '../../core/keyboard-layout';
 import { slotId, type KeyMode } from '../../core/types';
 import { useStore } from '../store-context';
+import { SoundEditor } from './sound-editor';
 
 export const MODE_BADGE: Record<KeyMode, string> = { oneshot: '1×', hold: 'HOLD', toggle: 'TGL', sustain: 'SUS' };
 
@@ -289,6 +290,8 @@ export function Keyboard() {
           )}
         </div>
       </div>
+
+      {store.panelOpen && <SoundEditor />}
     </section>
   );
 }

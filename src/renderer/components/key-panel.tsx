@@ -5,17 +5,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
-import { Slider } from '@/components/ui/slider';
-import { Switch } from '@/components/ui/switch';
 import { clampRegion } from '../../core/region';
 import type { KeyMode } from '../../core/types';
 import { useStore } from '../store-context';
 import { MAX_GROUP } from '../../core/groups';
 import { cn } from '@/lib/utils';
 import { GROUP_COLORS, MODE_BADGE } from './keyboard';
-import { NumberField } from './number-field';
-import { Waveform } from './waveform';
-import { FADE_MAX, FADE_MIN } from '../../core/types';
 
 /** Keeps focus off menus after they close, so Space/Enter can't reopen them mid-show. */
 const noRefocus = (e: Event) => e.preventDefault();
@@ -160,70 +155,7 @@ export function KeyPanel() {
         </Select>
       </Field>
 
-      <Field label="Volume (0–300%) · double-click for 100%" htmlFor="volNum">
-        <div className="flex items-center gap-3">
-          <Slider
-            id="volSlider"
-            min={0}
-            max={300}
-            step={1}
-            mark={100}
-            disabled={off}
-            onDoubleClick={() => store.updateSelected({ volume: 100 })}
-            value={[s?.volume ?? 100]}
-            onValueChange={([v]) => v !== undefined && store.updateSelected({ volume: v })}
-          />
-          <NumberField id="volNum" min={0} max={300} disabled={off} value={s?.volume ?? 100} onCommit={(v) => v !== null && store.updateSelected({ volume: v })} />
-        </div>
-      </Field>
-
-      <Field label="Pan (−100 left … +100 right) · double-click to centre" htmlFor="panNum">
-        <div className="flex items-center gap-3">
-          <Slider
-            id="panSlider"
-            min={-100}
-            max={100}
-            step={1}
-            mark={0}
-            origin={0}
-            disabled={off}
-            onDoubleClick={() => store.updateSelected({ pan: 0 })}
-            value={[s?.pan ?? 0]}
-            onValueChange={([v]) => v !== undefined && store.updateSelected({ pan: v })}
-          />
-          <NumberField id="panNum" min={-100} max={100} disabled={off} value={s?.pan ?? 0} onCommit={(v) => v !== null && store.updateSelected({ pan: v })} />
-        </div>
-      </Field>
-
-      {s && buffer && (
-        <Field label="Trim — drag the handles on the waveform">
-          <Waveform id={id} file={s.file} start={s.start} end={s.end} />
-        </Field>
-      )}
-      {info && <p className="-mt-2 text-xs text-muted-foreground">{info}</p>}
-
-      <div className="flex items-center gap-2">
-        <Switch id="loop" disabled={off} checked={s?.loop ?? false} onCheckedChange={(loop) => store.updateSelected({ loop })} />
-        <Label htmlFor="loop">Loop the trimmed region</Label>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <Switch id="fadeOut" disabled={off} checked={s?.fadeOut ?? false} onCheckedChange={(fadeOut) => store.updateSelected({ fadeOut })} />
-        <Label htmlFor="fadeOut" className="flex-1">
-          Fade out when stopped
-        </Label>
-        <NumberField
-          id="fadeSecs"
-          className="w-16"
-          min={FADE_MIN}
-          max={FADE_MAX}
-          step={0.1}
-          disabled={off || !s?.fadeOut}
-          value={s?.fadeSeconds ?? 1}
-          onCommit={(v) => v !== null && store.updateSelected({ fadeSeconds: v })}
-        />
-        <span className="text-sm text-muted-foreground">s</span>
-      </div>
+      {info && <p className="text-xs text-muted-foreground">{info}</p>}
 
       <Separator />
 
