@@ -1,18 +1,19 @@
 import { useState, type CSSProperties, type DragEvent } from 'react';
-import { LayoutGrid, Layers, OctagonX, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { FolderOpen, Layers, OctagonX, PanelRightClose, PanelRightOpen, Pencil, Play, Square, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
+import { KEY_COLORS } from '../../core/colors';
 import { cn } from '@/lib/utils';
-import { arrangedKeys } from '../../core/arrangement';
-import { GRID_COLS, GRID_ROWS, UNIT, type KeyDef } from '../../core/keyboard-layout';
+import { GRID_COLS, GRID_ROWS, KEYBOARD, UNIT, type KeyDef } from '../../core/keyboard-layout';
 import { slotId, type KeyMode } from '../../core/types';
 import { useStore } from '../store-context';
 
-export const MODE_BADGE: Record<KeyMode, string> = { oneshot: '1×', hold: 'HOLD', toggle: 'TGL' };
+export const MODE_BADGE: Record<KeyMode, string> = { oneshot: '1×', hold: 'HOLD', toggle: 'TGL', sustain: 'SUS' };
 
 /** Group colours (index = group number; 0 = none). */
 export const GROUP_COLORS = ['', 'bg-sky-500', 'bg-amber-500', 'bg-fuchsia-500', 'bg-emerald-500', 'bg-rose-500', 'bg-violet-500', 'bg-lime-500', 'bg-orange-500'];
 
-/** Drag payload: the code of the tile being moved. */
+/** Drag payload: the code of the key whose sound is being moved. */
 const TILE_MIME = 'application/x-keyboard-board-tile';
 
 const isTileDrag = (e: DragEvent) => e.dataTransfer.types.includes(TILE_MIME);
@@ -82,6 +83,55 @@ function SpecialKey({ k }: { k: KeyDef }) {
   );
 }
 
+function KeyMenu({ code, id }: { code: string; id: string }) {
+  const store = useStore();
+  const s = store.session.slot(id);
+  const playing = store.engine.isPlaying(id);
+  return (
+    <ContextMenuContent className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
+      <ContextMenuLabel className="truncate">
+        {store.label(code)}
+        {s ? ` · ${s.name}` : ' · empty'}
+      </ContextMenuLabel>
+      {s ? (
+        <>
+          <div className="grid grid-cols-6 gap-1 px-2 py-1.5">
+            {KEY_COLORS.map((c) => (
+              <ContextMenuItem
+                key={c}
+                data-swatch={c}
+                title={c}
+                aria-label={`Colour ${c}`}
+                onSelect={() => store.setKeyColor(code, c)}
+                className={cn('size-6 rounded-full p-0 focus:ring-2 focus:ring-ring', s.color === c && 'ring-2 ring-foreground')}
+                style={{ backgroundColor: c }}
+              />
+            ))}
+          </div>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => store.playKey(code)}>
+            {playing ? <Square /> : <Play />} {playing ? 'Stop' : 'Play'}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void store.renameKey(code)}>
+            <Pencil /> Rename…
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void store.chooseFileFor(code)}>
+            <FolderOpen /> Replace sound…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem variant="destructive" onSelect={() => store.clearKey(code)}>
+            <Trash2 /> Clear
+          </ContextMenuItem>
+        </>
+      ) : (
+        <ContextMenuItem onSelect={() => void store.chooseFileFor(code)}>
+          <FolderOpen /> Choose sound…
+        </ContextMenuItem>
+      )}
+    </ContextMenuContent>
+  );
+}
+
 function SoundKey({ k }: { k: KeyDef }) {
   const store = useStore();
   const [dropping, setDropping] = useState(false);
@@ -97,94 +147,108 @@ function SoundKey({ k }: { k: KeyDef }) {
   const missing = !!s && store.missing.has(s.file);
   const loading = !!s && store.loading.has(s.file);
   const selected = store.selected === code;
+  // Assigned keys are tinted with their colour (playing/drop states take over while active).
+  const tint: CSSProperties | undefined =
+    s && !playing && !dropping && !missing
+      ? { backgroundColor: `color-mix(in oklab, ${s.color} 24%, var(--card))`, borderColor: `color-mix(in oklab, ${s.color} 60%, var(--border))` }
+      : undefined;
 
   return (
-    <div
-      data-code={code}
-      data-kind="sound"
-      style={place(k)}
-      title={`${s ? `${s.name}\n${s.file}\n` : 'Drop an audio file here\n'}Drag onto another key to swap their places`}
-      draggable
-      onPointerDown={(e) => {
-        if (e.button === 0) store.padDown(code);
-      }}
-      onDragStart={(e) => {
-        e.dataTransfer.setData(TILE_MIME, code);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-      onDragOver={(e) => {
-        if (!isTileDrag(e) && !isFileDrag(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = isTileDrag(e) ? 'move' : 'copy';
-        setDropping(true);
-      }}
-      onDragLeave={() => setDropping(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDropping(false);
-        const from = e.dataTransfer.getData(TILE_MIME);
-        if (from) {
-          store.swapTiles(from, code);
-          return;
-        }
-        const file = e.dataTransfer.files[0];
-        if (file) void store.assignDropped(code, file);
-      }}
-      className={cn(
-        BASE,
-        'cursor-pointer bg-card transition-[background-color,border-color,transform] duration-75 active:scale-[0.98]',
-        s && 'assigned bg-secondary',
-        playing && 'playing border-play bg-play/25',
-        missing && 'missing border-destructive',
-        loading && 'loading',
-        selected && 'selected ring-2 ring-ring ring-offset-1 ring-offset-background',
-        dropping && 'border-primary bg-primary/15',
-      )}
-    >
-      {s && s.group > 0 && <span className={cn('absolute inset-x-0 top-0 h-[3px]', GROUP_COLORS[s.group])} />}
-      <div className="flex items-start justify-between gap-1">
-        <span className="line-clamp-2 shrink-0 text-[10px] font-bold leading-tight [overflow-wrap:anywhere] @[64px]:text-sm @[64px]:leading-none">{store.label(code)}</span>
-        {s && (
-          <span className="flex min-w-0 items-center gap-0.5 overflow-hidden">
-            {s.group > 0 && (
-              <span className={cn('group-badge hidden rounded px-1 py-px text-[9px] font-bold leading-tight text-black @[72px]:inline', GROUP_COLORS[s.group])}>G{s.group}</span>
+    <ContextMenu onOpenChange={(open) => open && store.select(code)}>
+      <ContextMenuTrigger asChild>
+        <div
+          data-code={code}
+          data-kind="sound"
+          data-color={s?.color}
+          style={{ ...place(k), ...tint }}
+          title={`${s ? `${s.name}\n${s.file}\nDouble-click to play · drag onto another key to move the sound` : 'Drop an audio file here'}\nRight-click for colour, rename and more`}
+          draggable={!!s}
+          onPointerDown={(e) => {
+            if (e.button === 0) store.padDown(code);
+          }}
+          onDoubleClick={() => store.playKey(code)}
+          onDragStart={(e) => {
+            e.dataTransfer.setData(TILE_MIME, code);
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragOver={(e) => {
+            if (!isTileDrag(e) && !isFileDrag(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = isTileDrag(e) ? 'move' : 'copy';
+            setDropping(true);
+          }}
+          onDragLeave={() => setDropping(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDropping(false);
+            const from = e.dataTransfer.getData(TILE_MIME);
+            if (from) {
+              store.moveSound(from, code);
+              return;
+            }
+            const file = e.dataTransfer.files[0];
+            if (file) void store.assignDropped(code, file);
+          }}
+          className={cn(
+            BASE,
+            'cursor-pointer bg-card transition-[background-color,border-color,transform] duration-75 active:scale-[0.98]',
+            s && 'assigned bg-secondary',
+            playing && 'playing border-play bg-play/25',
+            missing && 'missing border-destructive',
+            loading && 'loading',
+            selected && 'selected ring-2 ring-ring ring-offset-1 ring-offset-background',
+            dropping && 'border-primary bg-primary/15',
+          )}
+        >
+          <div className="flex items-start justify-between gap-1">
+            <span className="line-clamp-2 shrink-0 text-[10px] font-bold leading-tight [overflow-wrap:anywhere] @[64px]:text-sm @[64px]:leading-none">{store.label(code)}</span>
+            {s && (
+              <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+                <span className="hidden whitespace-nowrap rounded bg-background/60 px-1 py-px text-[9px] font-semibold leading-tight text-muted-foreground @[72px]:inline">
+                  {MODE_BADGE[s.mode]}
+                  {s.loop ? ' ⟲' : ''}
+                </span>
+                {s.group > 0 && (
+                  <span
+                    data-group={s.group}
+                    title={`Group ${s.group}`}
+                    className={cn('group-dot size-2 shrink-0 rounded-full ring-1 ring-background/60', GROUP_COLORS[s.group])}
+                  />
+                )}
+              </span>
             )}
-            <span className="hidden whitespace-nowrap rounded bg-background/60 px-1 py-px text-[9px] font-semibold leading-tight text-muted-foreground @[72px]:inline">
-              {MODE_BADGE[s.mode]}
-              {s.loop ? ' ⟲' : ''}
-            </span>
-          </span>
-        )}
-      </div>
-      <div
-        className={cn(
-          'name mt-1 line-clamp-2 min-h-0 text-[10px] font-medium leading-snug [overflow-wrap:anywhere] @[64px]:line-clamp-3 @[64px]:text-xs',
-          missing ? 'text-destructive' : loading ? 'text-warn' : s ? 'text-foreground' : 'text-muted-foreground',
-        )}
-      >
-        {s ? s.name : ''}
-      </div>
-      {s && (s.volume !== 100 || s.pan !== 0) && (
-        <div className="mt-auto hidden truncate pr-2 pt-0.5 text-[9px] tabular-nums text-muted-foreground @[56px]:block">
-          {s.volume !== 100 && <span>{s.volume}%</span>}
-          {s.volume !== 100 && s.pan !== 0 && <span> · </span>}
-          {s.pan !== 0 && <span>{s.pan < 0 ? `L${-s.pan}` : `R${s.pan}`}</span>}
+          </div>
+          <div
+            className={cn(
+              'name mt-1 line-clamp-2 min-h-0 text-[10px] font-medium leading-snug [overflow-wrap:anywhere] @[64px]:line-clamp-3 @[64px]:text-xs',
+              missing ? 'text-destructive' : loading ? 'text-warn' : s ? 'text-foreground' : 'text-muted-foreground',
+            )}
+          >
+            {s ? s.name : ''}
+          </div>
+          {s && (s.volume !== 100 || s.pan !== 0) && (
+            <div className="mt-auto hidden truncate pr-2 pt-0.5 text-[9px] tabular-nums text-muted-foreground @[56px]:block">
+              {s.volume !== 100 && <span>{s.volume}%</span>}
+              {s.volume !== 100 && s.pan !== 0 && <span> · </span>}
+              {s.pan !== 0 && <span>{s.pan < 0 ? `L${-s.pan}` : `R${s.pan}`}</span>}
+            </div>
+          )}
+          {hasOther && (
+            <span
+              title={shift ? 'Has a normal-layer sound' : 'Has a Shift-layer sound'}
+              className={cn('absolute bottom-1 right-1 size-1.5 rounded-full', otherPlaying ? 'bg-play' : 'bg-muted-foreground')}
+            />
+          )}
         </div>
-      )}
-      {hasOther && (
-        <span
-          title={shift ? 'Has a normal-layer sound' : 'Has a Shift-layer sound'}
-          className={cn('absolute bottom-1 right-1 size-1.5 rounded-full', otherPlaying ? 'bg-play' : 'bg-muted-foreground')}
-        />
-      )}
-    </div>
+      </ContextMenuTrigger>
+      <KeyMenu code={code} id={id} />
+    </ContextMenu>
   );
 }
 
 export function Keyboard() {
   const store = useStore();
   const shift = store.shownShift();
-  const arranged = Object.keys(store.session.keymap.arrangement).length > 0;
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col gap-3 p-4">
       <div className="flex items-center gap-2">
@@ -198,11 +262,8 @@ export function Keyboard() {
           </Button>
         </div>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          Click to edit · press to play · drag a tile to rearrange · Del clears · Ctrl/Cmd+Z undo · drop audio files onto a key
+          Click to edit · double-click or press to play · Alt+key stops · drag to move a sound · right-click for colour/rename · Del clears · Ctrl/Cmd+Z undo
         </span>
-        <Button id="resetLayout" size="sm" variant="ghost" disabled={!arranged} onClick={() => store.resetLayout()} title="Put every tile back in its keyboard position">
-          <LayoutGrid /> Reset layout
-        </Button>
         <Button id="togglePanel" size="sm" variant="ghost" onClick={() => store.togglePanel()} title={store.panelOpen ? 'Hide the side panel' : 'Show the side panel'}>
           {store.panelOpen ? <PanelRightClose /> : <PanelRightOpen />}
           {store.panelOpen ? 'Hide panel' : 'Show panel'}
@@ -223,7 +284,7 @@ export function Keyboard() {
             gridTemplateRows: `${F_ROW}fr ${F_GAP}fr repeat(${GRID_ROWS - 1}, minmax(0, 1fr))`,
           }}
         >
-          {arrangedKeys(store.session.keymap.arrangement).map((k) =>
+          {KEYBOARD.map((k) =>
             k.kind === 'sound' ? <SoundKey key={k.code} k={k} /> : <SpecialKey key={k.code} k={k} />,
           )}
         </div>

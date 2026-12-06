@@ -14,6 +14,8 @@ import { MAX_GROUP } from '../../core/groups';
 import { cn } from '@/lib/utils';
 import { GROUP_COLORS, MODE_BADGE } from './keyboard';
 import { NumberField } from './number-field';
+import { Waveform } from './waveform';
+import { FADE_MAX, FADE_MIN } from '../../core/types';
 
 /** Keeps focus off menus after they close, so Space/Enter can't reopen them mid-show. */
 const noRefocus = (e: Event) => e.preventDefault();
@@ -78,8 +80,7 @@ export function KeyPanel() {
   else if (s && store.loading.has(s.file)) info = 'Loading…';
   else if (s && buffer) {
     const r = clampRegion(s.start, s.end, buffer.duration);
-    info = `Length ${buffer.duration.toFixed(2)}s · plays ${r.start.toFixed(2)}–${r.end.toFixed(2)}s`;
-    if (r.adjusted) info += ' · ⚠ trim out of range, adjusted';
+    if (r.adjusted) info = '⚠ Trim was out of range and has been adjusted.';
   }
   const playing = store.engine.isPlaying(id);
   const off = !s;
@@ -120,6 +121,7 @@ export function KeyPanel() {
             <SelectItem value="oneshot">One-shot — retrigger restarts</SelectItem>
             <SelectItem value="hold">Hold — plays while held</SelectItem>
             <SelectItem value="toggle">Toggle — press start / press stop</SelectItem>
+            <SelectItem value="sustain">Sustain — every press layers another copy</SelectItem>
           </SelectContent>
         </Select>
       </Field>
@@ -141,13 +143,33 @@ export function KeyPanel() {
         </Select>
       </Field>
 
-      <Field label="Volume (0–300%)" htmlFor="volNum">
+      <Field label="Autokill — when played, stop every key in">
+        <Select value={String(s?.kills ?? 0)} disabled={off} onValueChange={(v) => store.updateSelected({ kills: Number(v) })}>
+          <SelectTrigger id="kills" size="sm" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent onCloseAutoFocus={noRefocus}>
+            <SelectItem value="0">Nothing</SelectItem>
+            {Array.from({ length: MAX_GROUP }, (_, i) => i + 1).map((g) => (
+              <SelectItem key={g} value={String(g)}>
+                <span className={cn('inline-block size-2.5 rounded-full', GROUP_COLORS[g])} />
+                Group {g}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+
+      <Field label="Volume (0–300%) · double-click for 100%" htmlFor="volNum">
         <div className="flex items-center gap-3">
           <Slider
+            id="volSlider"
             min={0}
             max={300}
             step={1}
+            mark={100}
             disabled={off}
+            onDoubleClick={() => store.updateSelected({ volume: 100 })}
             value={[s?.volume ?? 100]}
             onValueChange={([v]) => v !== undefined && store.updateSelected({ volume: v })}
           />
@@ -155,13 +177,17 @@ export function KeyPanel() {
         </div>
       </Field>
 
-      <Field label="Pan (−100 left … +100 right)" htmlFor="panNum">
+      <Field label="Pan (−100 left … +100 right) · double-click to centre" htmlFor="panNum">
         <div className="flex items-center gap-3">
           <Slider
+            id="panSlider"
             min={-100}
             max={100}
             step={1}
+            mark={0}
+            origin={0}
             disabled={off}
+            onDoubleClick={() => store.updateSelected({ pan: 0 })}
             value={[s?.pan ?? 0]}
             onValueChange={([v]) => v !== undefined && store.updateSelected({ pan: v })}
           />
@@ -169,19 +195,34 @@ export function KeyPanel() {
         </div>
       </Field>
 
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Start (s)" htmlFor="startNum">
-          <NumberField id="startNum" className="w-full" min={0} step={0.01} disabled={off} value={s?.start ?? 0} onCommit={(v) => v !== null && store.updateSelected({ start: v })} />
+      {s && buffer && (
+        <Field label="Trim — drag the handles on the waveform">
+          <Waveform id={id} file={s.file} start={s.start} end={s.end} />
         </Field>
-        <Field label="End (s)" htmlFor="endNum">
-          <NumberField id="endNum" className="w-full" min={0} step={0.01} allowEmpty placeholder="end of file" disabled={off} value={s?.end ?? null} onCommit={(v) => store.updateSelected({ end: v })} />
-        </Field>
-      </div>
+      )}
       {info && <p className="-mt-2 text-xs text-muted-foreground">{info}</p>}
 
       <div className="flex items-center gap-2">
         <Switch id="loop" disabled={off} checked={s?.loop ?? false} onCheckedChange={(loop) => store.updateSelected({ loop })} />
         <Label htmlFor="loop">Loop the trimmed region</Label>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <Switch id="fadeOut" disabled={off} checked={s?.fadeOut ?? false} onCheckedChange={(fadeOut) => store.updateSelected({ fadeOut })} />
+        <Label htmlFor="fadeOut" className="flex-1">
+          Fade out when stopped
+        </Label>
+        <NumberField
+          id="fadeSecs"
+          className="w-16"
+          min={FADE_MIN}
+          max={FADE_MAX}
+          step={0.1}
+          disabled={off || !s?.fadeOut}
+          value={s?.fadeSeconds ?? 1}
+          onCommit={(v) => v !== null && store.updateSelected({ fadeSeconds: v })}
+        />
+        <span className="text-sm text-muted-foreground">s</span>
       </div>
 
       <Separator />

@@ -131,6 +131,12 @@ export class Store {
           void this.undo();
           return;
         }
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat) {
+          // Alt (Option on Mac) + key: stop that key.
+          e.preventDefault();
+          this.controller.stopKey(normalizeCode(e.code), e.shiftKey);
+          return;
+        }
         if (e.ctrlKey || e.altKey || e.metaKey) return;
         if (e.key === 'Shift') {
           this.setShiftHeld(true);
@@ -184,6 +190,45 @@ export class Store {
     if (this.selected !== code) this.select(code);
   }
 
+  /** Double-click (or the key menu): play the key's sound; a playing toggle key stops instead. */
+  playKey(code: string): void {
+    const id = slotId(code, this.shownShift());
+    const s = this.session.slot(id);
+    if (!s) return;
+    const ctx = this.engine.ctx;
+    if (ctx instanceof AudioContext && ctx.state !== 'running') void ctx.resume();
+    if ((s.mode === 'toggle' || s.mode === 'hold') && this.engine.isPlaying(id)) this.engine.stop(id);
+    else this.engine.start(id);
+  }
+
+  setKeyColor(code: string, color: string): void {
+    if (this.session.updateSlot(slotId(code, this.shownShift()), { color })) this.changed();
+  }
+
+  async renameKey(code: string): Promise<void> {
+    const id = slotId(code, this.shownShift());
+    const s = this.session.slot(id);
+    if (!s) return;
+    const name = await this.prompts.askName(`Rename key ${this.label(code)}`, s.name);
+    if (name && this.session.updateSlot(id, { name })) this.changed();
+  }
+
+  clearKey(code: string): void {
+    const id = slotId(code, this.shownShift());
+    const s = this.session.slot(id);
+    if (!s) return;
+    this.engine.stop(id);
+    this.session.clearSlot(id);
+    this.engine.retainOnly(this.session.usedFiles());
+    this.changed();
+    this.setStatus(`Removed “${s.name}” from ${this.label(code)} — Ctrl/Cmd+Z to undo.`);
+  }
+
+  async chooseFileFor(code: string): Promise<void> {
+    const path = await api().pickAudioFile();
+    if (path) await this.assign(code, this.shownShift(), path);
+  }
+
   togglePanel(): void {
     this.panelOpen = !this.panelOpen;
     this.notify();
@@ -201,17 +246,17 @@ export class Store {
     this.setStatus(`Removed “${s.name}” from ${this.label(this.selected)} — Ctrl/Cmd+Z to undo.`);
   }
 
-  /** Drag-and-drop on the board: swap where two tiles are shown. */
-  swapTiles(a: string, b: string): void {
-    if (!this.session.swapTiles(a, b)) return;
+  /** Drag-and-drop: move a key's sound to another key (swaps if that key has one). Keys stay put. */
+  moveSound(from: string, to: string): void {
+    const shift = this.shownShift();
+    const a = slotId(from, shift);
+    const b = slotId(to, shift);
+    this.engine.stop(a);
+    this.engine.stop(b);
+    if (!this.session.moveSound(from, to, shift)) return;
+    if (this.selected === from) this.selected = to;
     this.changed();
-    this.setStatus(`Swapped ${this.label(a)} and ${this.label(b)} on screen — Ctrl/Cmd+Z to undo.`);
-  }
-
-  resetLayout(): void {
-    this.session.resetArrangement();
-    this.changed();
-    this.setStatus('Layout reset to the standard keyboard.');
+    this.setStatus(`Moved the sound from ${this.label(from)} to ${this.label(to)} — Ctrl/Cmd+Z to undo.`);
   }
 
   async undo(): Promise<void> {

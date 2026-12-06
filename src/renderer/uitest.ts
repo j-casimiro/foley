@@ -465,7 +465,9 @@ export async function runUiSelfTest(app: Store): Promise<{ ok: boolean; details:
 
   check('mode list offers Sustain', await choose('mode', 'Sustain'));
   check('Sustain mode is set from the panel', sel().mode === 'sustain', sel().mode);
-  check('autokill picker stops a chosen group', (await choose('kills', 'Group 3')) && sel().kills === 3, String(sel().kills));
+  await sleep(200); // let the mode menu finish closing, as a person would
+  const pickedKills = await choose('kills', 'Group 3');
+  check('autokill picker stops a chosen group', pickedKills && sel().kills === 3, `picked ${pickedKills}, kills ${sel().kills}`);
   (document.getElementById('fadeOut') as HTMLButtonElement | null)?.click();
   await settle();
   check('fade out can be switched on per key', sel().fadeOut === true);

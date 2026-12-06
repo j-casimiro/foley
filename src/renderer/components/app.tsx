@@ -8,14 +8,14 @@ import { Prompts } from './prompts';
 function StatusBar() {
   const { status } = useStore();
   return (
-    <footer
-      id="status"
-      className={cn(
-        'truncate border-t bg-card/50 px-4 py-1.5 text-xs',
-        status.kind === 'error' ? 'text-destructive' : status.kind === 'ok' ? 'text-play' : 'text-muted-foreground',
-      )}
-    >
-      {status.msg}
+    <footer className="flex items-center gap-4 border-t bg-card/50 px-4 py-1.5 text-xs">
+      <span
+        id="status"
+        className={cn('min-w-0 flex-1 truncate', status.kind === 'error' ? 'text-destructive' : status.kind === 'ok' ? 'text-play' : 'text-muted-foreground')}
+      >
+        {status.msg}
+      </span>
+      <span className="shrink-0 text-muted-foreground/70">Foley · by Jehu Casimiro · GPLv3</span>
     </footer>
   );
 }
