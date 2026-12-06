@@ -8,6 +8,8 @@ const SMOKE = process.argv.includes('--smoke-test');
 
 // Sounds must play on the very first key press, with no click-to-unlock.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Self-tests play harsh test tones: keep them off the speakers (audio still renders, so meters work).
+if (SMOKE) app.commandLine.appendSwitch('mute-audio');
 // Smoke runs use a throwaway profile (must be set before 'ready').
 if (SMOKE) app.setPath('userData', path.join(app.getPath('temp'), `keyboard-board-smoke-${process.pid}`));
 
