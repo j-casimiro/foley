@@ -186,6 +186,33 @@ export async function runUiSelfTest(app: Store): Promise<{ ok: boolean; details:
   await sleep(300);
   check('master turned down between sounds applies at once (no burst, LIMIT stays off)', !document.getElementById('limitLight')?.classList.contains('on'), `pre-limiter peak ${app.engine.preLimiterPeak().toFixed(3)}`);
   app.engine.stopAll();
+
+  // Stress the same thing: master changed while idle must never leak into the next sound's first moments.
+  {
+    let bursts = 0;
+    let worst = 0;
+    const runs = 40;
+    for (let i = 0; i < runs; i++) {
+      app.setMasterVolume(320);
+      await press('KeyN');
+      await sleep(30);
+      app.engine.stopAll();
+      await sleep(60); // old sound fully gone from the meter window
+      app.setMasterVolume(100);
+      await press('KeyN');
+      let max = 0;
+      for (let k = 0; k < 12; k++) {
+        max = Math.max(max, app.engine.preLimiterPeak());
+        await sleep(5);
+      }
+      app.engine.stopAll();
+      await sleep(40);
+      worst = Math.max(worst, max);
+      if (max > 0.9) bursts++;
+    }
+    check('master change while idle never bursts on the next sound (40 tries)', bursts === 0, `${bursts} bursts, worst peak ${worst.toFixed(3)} (want 0.850)`);
+  }
+
   app.setMasterVolume(320);
   await sleep(500);
 
