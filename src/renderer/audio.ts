@@ -1,14 +1,22 @@
 import type { Player } from '../core/controller';
 import { groupStops } from '../core/groups';
 import { fileGain, masterGain, panValue } from '../core/levels';
-import { clampRegion } from '../core/region';
+import { clampRegion, playPosition, timeToRegionEnd } from '../core/region';
 import type { SlotSettings } from '../core/types';
 
 interface Voice {
   source: AudioBufferSourceNode;
   gain: GainNode;
   panner: StereoPannerNode;
+  region: { start: number; end: number };
+  loop: boolean;
+  /** File position at `posAt` (context time); used to follow live loop changes and draw the playhead. */
+  posBase: number;
+  posAt: number;
 }
+
+/** Far-future stop time: replaces an earlier scheduled stop (the last stop() call wins). */
+const NEVER = 1e7;
 
 /** Short fade on stop so cuts don't click. */
 const FADE_SECONDS = 0.008;
@@ -49,7 +57,11 @@ export class AudioEngine implements Player {
   private readonly master: GainNode;
   private readonly limiter: DynamicsCompressorNode;
   private readonly buffers = new Map<string, AudioBuffer>();
-  private readonly voices = new Map<string, Voice>();
+  /** Playing voices per slot (several in sustain mode). */
+  private readonly voices = new Map<string, Voice[]>();
+  /** Voices fading out after a stop; Stop All cuts these too. */
+  private readonly fading = new Set<Voice>();
+  private masterTarget = 1;
 
   /** Called when a slot starts or stops (including when it ends on its own). */
   onVoiceChange: (id: string, playing: boolean) => void = () => {};
@@ -111,16 +123,26 @@ export class AudioEngine implements Player {
   }
 
   setMasterVolume(percent: number): void {
-    const gain = this.master.gain;
-    const target = masterGain(percent);
-    gain.cancelScheduledValues(0);
+    this.masterTarget = masterGain(percent);
     if (this.voices.size === 0) {
-      // Nothing playing: apply at once. (The audio clock can sit still while idle,
-      // so a ramp would only run when the next sound starts — a burst at the old level.)
-      gain.value = target;
+      this.pinMaster();
     } else {
-      gain.setTargetAtTime(target, this.ctx.currentTime, 0.01); // smooth while sound plays
+      const gain = this.master.gain;
+      gain.cancelScheduledValues(0);
+      gain.setTargetAtTime(this.masterTarget, this.ctx.currentTime, 0.01); // smooth while sound plays
     }
+  }
+
+  /**
+   * Nothing playing: put the master at its target right now, on the audio timeline.
+   * (The audio clock can sit still while idle, and a plain .value write can land a
+   * render block late, so the next sound would start with a burst at the old level.)
+   */
+  private pinMaster(): void {
+    const gain = this.master.gain;
+    gain.cancelScheduledValues(0);
+    gain.setValueAtTime(this.masterTarget, this.ctx.currentTime);
+    gain.value = this.masterTarget;
   }
 
   /** Peak level going into the limiter over the last ~20ms (1.0 = full scale). */
@@ -137,7 +159,18 @@ export class AudioEngine implements Player {
   }
 
   isPlaying(id: string): boolean {
-    return this.voices.has(id);
+    return (this.voices.get(id)?.length ?? 0) > 0;
+  }
+
+  /** Where the newest voice of a slot is in its file (seconds), or null when not playing. */
+  position(id: string): number | null {
+    const v = this.voices.get(id)?.at(-1);
+    return v ? playPosition(this.elapsed(v), v.region, v.loop) : null;
+  }
+
+  /** Seconds of the region played since the voice started (in loop terms). */
+  private elapsed(v: Voice): number {
+    return v.posBase - v.region.start + (this.ctx.currentTime - v.posAt);
   }
 
   start(id: string): void {
@@ -145,20 +178,23 @@ export class AudioEngine implements Player {
     const buffer = s && this.buffers.get(s.file);
     if (!s || !buffer) return;
 
-    // Exclusive group: starting this key stops the others in its group.
+    // Exclusive group and autokill: starting this key stops the keys they cover.
     const others = [...this.voices.keys()];
     const lookup = Object.fromEntries([id, ...others].map((v) => [v, this.settingsOf(v)]));
     for (const other of groupStops(id, lookup, others)) this.stop(other);
 
-    const retrigger = this.voices.has(id);
+    // Sustain layers a new copy; other modes restart (quick crossfade, no stacking).
+    const retrigger = s.mode !== 'sustain' && this.isPlaying(id);
     if (retrigger) this.stop(id, RETRIGGER_SECONDS);
 
+    if (this.voices.size === 0) this.pinMaster(); // starting from silence: no stale master level
+
     const ctx = this.ctx;
+    const t = ctx.currentTime;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const gain = ctx.createGain();
     if (retrigger) {
-      const t = ctx.currentTime;
       gain.gain.setValueAtTime(0, t);
       gain.gain.linearRampToValueAtTime(fileGain(s.volume), t + RETRIGGER_SECONDS);
     } else {
@@ -169,57 +205,91 @@ export class AudioEngine implements Player {
     source.connect(gain).connect(panner).connect(this.master);
 
     const region = clampRegion(s.start, s.end, buffer.duration);
-    const voice: Voice = { source, gain, panner };
-    this.voices.set(id, voice);
+    const voice: Voice = { source, gain, panner, region, loop: s.loop, posBase: region.start, posAt: t };
+    this.voices.set(id, [...(this.voices.get(id) ?? []), voice]);
 
     source.onended = () => {
       source.disconnect();
       gain.disconnect();
       panner.disconnect();
-      if (this.voices.get(id) === voice) {
-        this.voices.delete(id);
-        this.onVoiceChange(id, false);
+      this.fading.delete(voice);
+      const list = this.voices.get(id);
+      if (list?.includes(voice)) {
+        const rest = list.filter((v) => v !== voice);
+        if (rest.length) this.voices.set(id, rest);
+        else {
+          this.voices.delete(id);
+          this.onVoiceChange(id, false);
+        }
       }
     };
 
-    if (s.loop) {
-      source.loop = true;
-      source.loopStart = region.start;
-      source.loopEnd = region.end;
-      source.start(0, region.start);
-    } else {
-      source.start(0, region.start, region.end - region.start);
-    }
+    // Always started without a duration and stopped explicitly, so loop can be switched live.
+    source.loopStart = region.start;
+    source.loopEnd = region.end;
+    source.loop = s.loop;
+    source.start(t, region.start);
+    if (!s.loop) source.stop(t + (region.end - region.start));
     this.onVoiceChange(id, true);
   }
 
-  stop(id: string, fade = FADE_SECONDS): void {
-    const v = this.voices.get(id);
-    if (!v) return;
+  /** Stop a slot. Fades over its fade-out time when that's on, otherwise a quick anti-click fade. */
+  stop(id: string, fade?: number): void {
+    const list = this.voices.get(id);
+    if (!list) return;
     this.voices.delete(id);
-    const t = this.ctx.currentTime;
-    v.gain.gain.cancelScheduledValues(t);
-    v.gain.gain.setValueAtTime(v.gain.gain.value, t);
-    v.gain.gain.linearRampToValueAtTime(0, t + fade);
-    try {
-      v.source.stop(t + fade);
-    } catch {
-      /* already stopped */
-    }
+    const s = this.settingsOf(id);
+    const len = fade ?? (s?.fadeOut ? s.fadeSeconds : FADE_SECONDS);
+    for (const v of list) this.fadeOut(v, len);
     this.onVoiceChange(id, false);
   }
 
-  stopAll(): void {
-    for (const id of [...this.voices.keys()]) this.stop(id);
+  private fadeOut(v: Voice, len: number): void {
+    const t = this.ctx.currentTime;
+    const g = v.gain.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(0, t + len);
+    try {
+      v.source.stop(t + len);
+    } catch {
+      /* already stopped */
+    }
+    if (len > FADE_SECONDS) this.fading.add(v);
   }
 
-  /** Apply volume/pan changes to a sound that is already playing. */
+  /** Panic: everything off now, including keys that are fading out. */
+  stopAll(): void {
+    for (const id of [...this.voices.keys()]) this.stop(id, FADE_SECONDS);
+    for (const v of this.fading) this.fadeOut(v, FADE_SECONDS);
+    this.fading.clear();
+  }
+
+  /** Apply volume/pan/loop changes to a sound that is already playing. */
   updateLive(id: string): void {
-    const v = this.voices.get(id);
     const s = this.settingsOf(id);
-    if (!v || !s) return;
+    const list = this.voices.get(id);
+    if (!list || !s) return;
     const t = this.ctx.currentTime;
-    v.gain.gain.setTargetAtTime(fileGain(s.volume), t, 0.01);
-    v.panner.pan.setTargetAtTime(panValue(s.pan), t, 0.01);
+    for (const v of list) {
+      v.gain.gain.setTargetAtTime(fileGain(s.volume), t, 0.01);
+      v.panner.pan.setTargetAtTime(panValue(s.pan), t, 0.01);
+      if (s.loop !== v.loop) this.setLoop(v, s.loop);
+    }
+  }
+
+  /** Switch looping on a playing voice: off finishes the current pass at the trim end; on keeps it going. */
+  private setLoop(v: Voice, loop: boolean): void {
+    const t = this.ctx.currentTime;
+    const elapsed = this.elapsed(v);
+    v.posBase = playPosition(elapsed, v.region, v.loop);
+    v.posAt = t;
+    v.loop = loop;
+    v.source.loop = loop;
+    try {
+      v.source.stop(loop ? NEVER : t + timeToRegionEnd(v.posBase - v.region.start, v.region));
+    } catch {
+      /* already stopped */
+    }
   }
 }
