@@ -46,7 +46,8 @@ function softCeilingCurve(points = 8193): Float32Array<ArrayBuffer> {
 }
 
 /**
- * Chain per sound:  source → file gain → stereo panner → master gain → limiter → makeup trim → soft ceiling → analyser → output.
+ * Chain per sound:  source → level (file volume × master) → stereo panner → mix bus → limiter → makeup trim → soft ceiling → analyser → output.
+ * Master volume lives in each sound's own level node (see setMasterVolume).
  * Buffers are decoded once and kept in memory, keyed by file path.
  */
 export class AudioEngine implements Player {
@@ -61,7 +62,8 @@ export class AudioEngine implements Player {
   private readonly voices = new Map<string, Voice[]>();
   /** Voices fading out after a stop; Stop All cuts these too. */
   private readonly fading = new Set<Voice>();
-  private masterTarget = 1;
+  /** Master volume as a gain factor (1 = 100%). */
+  private masterLevel = 1;
 
   /** Called when a slot starts or stops (including when it ends on its own). */
   onVoiceChange: (id: string, playing: boolean) => void = () => {};
@@ -122,27 +124,24 @@ export class AudioEngine implements Player {
     for (const f of this.buffers.keys()) if (!files.has(f)) this.buffers.delete(f);
   }
 
+  /**
+   * Master volume is applied in each sound's own level node, not on the shared bus.
+   * A new sound's node gets its level before the audio thread ever sees it, so the
+   * first moment of a sound can never play at a stale master level. (Writes to an
+   * already-running node are handed to the audio thread and can land a block late.)
+   */
   setMasterVolume(percent: number): void {
-    this.masterTarget = masterGain(percent);
-    if (this.voices.size === 0) {
-      this.pinMaster();
-    } else {
-      const gain = this.master.gain;
-      gain.cancelScheduledValues(0);
-      gain.setTargetAtTime(this.masterTarget, this.ctx.currentTime, 0.01); // smooth while sound plays
+    this.masterLevel = masterGain(percent);
+    const t = this.ctx.currentTime;
+    for (const [id, list] of this.voices) {
+      const s = this.settingsOf(id);
+      if (!s) continue;
+      for (const v of list) v.gain.gain.setTargetAtTime(this.levelOf(s), t, 0.01); // smooth while playing
     }
   }
 
-  /**
-   * Nothing playing: put the master at its target right now, on the audio timeline.
-   * (The audio clock can sit still while idle, and a plain .value write can land a
-   * render block late, so the next sound would start with a burst at the old level.)
-   */
-  private pinMaster(): void {
-    const gain = this.master.gain;
-    gain.cancelScheduledValues(0);
-    gain.setValueAtTime(this.masterTarget, this.ctx.currentTime);
-    gain.value = this.masterTarget;
+  private levelOf(s: SlotSettings): number {
+    return fileGain(s.volume) * this.masterLevel;
   }
 
   /** Peak level going into the limiter over the last ~20ms (1.0 = full scale). */
@@ -187,8 +186,6 @@ export class AudioEngine implements Player {
     const retrigger = s.mode !== 'sustain' && this.isPlaying(id);
     if (retrigger) this.stop(id, RETRIGGER_SECONDS);
 
-    if (this.voices.size === 0) this.pinMaster(); // starting from silence: no stale master level
-
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const source = ctx.createBufferSource();
@@ -196,9 +193,9 @@ export class AudioEngine implements Player {
     const gain = ctx.createGain();
     if (retrigger) {
       gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(fileGain(s.volume), t + RETRIGGER_SECONDS);
+      gain.gain.linearRampToValueAtTime(this.levelOf(s), t + RETRIGGER_SECONDS);
     } else {
-      gain.gain.value = fileGain(s.volume); // fresh press: full level at once
+      gain.gain.value = this.levelOf(s); // fresh press: full level at once (set before the node is connected)
     }
     const panner = ctx.createStereoPanner();
     panner.pan.value = panValue(s.pan);
@@ -272,7 +269,7 @@ export class AudioEngine implements Player {
     if (!list || !s) return;
     const t = this.ctx.currentTime;
     for (const v of list) {
-      v.gain.gain.setTargetAtTime(fileGain(s.volume), t, 0.01);
+      v.gain.gain.setTargetAtTime(this.levelOf(s), t, 0.01);
       v.panner.pan.setTargetAtTime(panValue(s.pan), t, 0.01);
       if (s.loop !== v.loop) this.setLoop(v, s.loop);
     }
