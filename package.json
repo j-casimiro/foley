@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "description": "Foley: keyboard soundboard for live events",
+  "author": "Jehu Casimiro",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/j-casimiro/foley",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/j-casimiro/foley.git"
+  },
   "main": "dist/main.js",
   "scripts": {
     "build": "node build.mjs",
@@ -32,7 +39,6 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
-  "author": "Jehu Casimiro",
   "build": {
     "appId": "com.keyboardboard.app",
     "productName": "Foley",
@@ -48,6 +54,7 @@
       "target": "zip",
       "signAndEditExecutable": false
     },
-    "artifactName": "Foley-${version}-windows-${arch}.${ext}"
+    "artifactName": "Foley-${version}-windows-${arch}.${ext}",
+    "copyright": "Copyright © 2026 Jehu Casimiro"
   }
 }
