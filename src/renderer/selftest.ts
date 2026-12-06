@@ -22,13 +22,18 @@ interface RenderOpts {
   stopAt?: number;
   /** Retrigger (restart) the sound at this time (seconds). */
   retriggerAt?: number;
+  /** Other slots on the board (same test buffer). */
+  others?: Record<string, Partial<SlotSettings>>;
+  /** Extra timed actions on the engine and slot settings. */
+  actions?: { at: number; run: (e: AudioEngine, slots: Record<string, SlotSettings>) => void }[];
 }
 
 async function render(o: RenderOpts): Promise<AudioBuffer> {
   const seconds = o.seconds ?? 1;
   const ctx = new OfflineAudioContext(2, SR * seconds, SR);
-  const slot: SlotSettings = { ...defaultSlot('test', 'test'), ...o.slot };
-  const engine = new AudioEngine(ctx, (id) => (id === 'T' ? slot : undefined));
+  const slots: Record<string, SlotSettings> = { T: { ...defaultSlot('test', 'test'), ...o.slot } };
+  for (const [id, s] of Object.entries(o.others ?? {})) slots[id] = { ...defaultSlot('test', 'test'), ...s };
+  const engine = new AudioEngine(ctx, (id) => slots[id]);
 
   const channels = o.channels ?? 2;
   const buf = ctx.createBuffer(channels, SR, SR);
@@ -53,6 +58,12 @@ async function render(o: RenderOpts): Promise<AudioBuffer> {
   if (o.stopAt !== undefined) {
     void ctx.suspend(o.stopAt).then(() => {
       engine.stop('T');
+      void ctx.resume();
+    });
+  }
+  for (const a of o.actions ?? []) {
+    void ctx.suspend(a.at).then(() => {
+      a.run(engine, slots);
       void ctx.resume();
     });
   }
@@ -154,6 +165,60 @@ export async function runAudioSelfTest(): Promise<{ ok: boolean; details: string
     const w = window(b, 0, 0.49, 0.53);
     const min = w.reduce((m, x) => Math.min(m, x), 1);
     check('retrigger has no gap (min level around the restart)', min >= 0.45, `min=${min.toFixed(3)} want >= 0.450`);
+  }
+
+  {
+    // Sustain: a second press layers a new copy on top (levels add up).
+    const b = await render({ slot: { mode: 'sustain' }, fill: () => 0.25, seconds: 1, actions: [{ at: 0.5, run: (e) => e.start('T') }] });
+    const before = avg(window(b, 0, 0.3, 0.45));
+    const after = avg(window(b, 0, 0.6, 0.9));
+    check('sustain layers copies', near(before, 0.25, 0.01) && near(after, 0.5, 0.01), `before ${before.toFixed(3)} after ${after.toFixed(3)} want 0.250 / 0.500`);
+  }
+  {
+    // Fade out on: stopping ramps down over fadeSeconds instead of cutting.
+    const b = await render({ slot: { fadeOut: true, fadeSeconds: 0.4 }, fill: () => 0.5, stopAt: 0.3 });
+    const mid = avg(window(b, 0, 0.49, 0.51));
+    const after = peak(window(b, 0, 0.75, 0.99));
+    check('fade out over 0.4s', near(mid, 0.25, 0.03) && after < 1e-4, `halfway ${mid.toFixed(3)} after ${after.toExponential(1)} want 0.250 / 0`);
+  }
+  {
+    // Stop All cuts a key that is still fading out.
+    const b = await render({ slot: { fadeOut: true, fadeSeconds: 5 }, fill: () => 0.5, stopAt: 0.2, actions: [{ at: 0.4, run: (e) => e.stopAll() }] });
+    const after = peak(window(b, 0, 0.45, 0.99));
+    check('Stop All cuts a fading key', after < 1e-4, `after ${after.toExponential(1)} want 0`);
+  }
+  {
+    // Turning loop off while playing: the current pass finishes at the trim end, then silence.
+    const b = await render({
+      slot: { start: 0.25, end: 0.5, loop: true },
+      fill: (_c, t) => 0.4 * t,
+      actions: [{ at: 0.6, run: (e, s) => ((s.T!.loop = false), e.updateLive('T')) }],
+    });
+    const still = nonSilent(window(b, 0, 0.62, 0.72));
+    const after = peak(window(b, 0, 0.78, 0.99));
+    check('loop off while playing stops at the trim end', still > 0 && after < 1e-4, `playing until ~0.75s: ${still > 0} · after ${after.toExponential(1)}`);
+  }
+  {
+    // Loop turned on while a one-shot plays: keeps looping past its normal end.
+    const b = await render({
+      slot: { start: 0.25, end: 0.5 },
+      fill: (_c, t) => 0.4 * t,
+      actions: [{ at: 0.1, run: (e, s) => ((s.T!.loop = true), e.updateLive('T')) }],
+    });
+    const late = nonSilent(window(b, 0, 0.8, 0.95));
+    check('loop on while playing keeps it looping', late > 0, `still playing at 0.8s: ${late > 0}`);
+  }
+  {
+    // Autokill: K (not in group 2) stops T (group 2) when it starts.
+    const b = await render({
+      slot: { group: 2 },
+      others: { K: { kills: 2, volume: 0 } },
+      fill: () => 0.5,
+      actions: [{ at: 0.5, run: (e) => e.start('K') }],
+    });
+    const before = avg(window(b, 0, 0.3, 0.45));
+    const after = peak(window(b, 0, 0.56, 0.99));
+    check('autokill stops the killed group', near(before, 0.5, 0.01) && after < 1e-4, `before ${before.toFixed(3)} after ${after.toExponential(1)}`);
   }
 
   return { ok, details };
