@@ -2,18 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { applyPreset, boardFileName, parsePresets, presetFromSlot, serializePresets, upsertPreset } from './presets';
 import { defaultSlot, type SlotSettings } from './types';
 
-const slot: SlotSettings = { ...defaultSlot('C:\\a.wav', 'a'), mode: 'toggle', volume: 180, pan: -60, start: 0.2, end: 1.5, loop: true, group: 2 };
+const slot: SlotSettings = { ...defaultSlot('C:\\a.wav', 'a'), mode: 'toggle', volume: 180, pan: -60, start: 0.2, end: 1.5, loop: true, group: 2, kills: 3, fadeOut: true, fadeSeconds: 2.5, color: '#112233' };
 
 describe('settings presets', () => {
-  it('captures settings but not the file or name', () => {
+  it('captures settings but not the file, name or colour', () => {
     const p = presetFromSlot('Loud left loop', slot);
-    expect(p).toEqual({ name: 'Loud left loop', mode: 'toggle', volume: 180, pan: -60, start: 0.2, end: 1.5, loop: true, group: 2 });
+    expect(p).toEqual({ name: 'Loud left loop', mode: 'toggle', volume: 180, pan: -60, start: 0.2, end: 1.5, loop: true, group: 2, kills: 3, fadeOut: true, fadeSeconds: 2.5 });
   });
 
-  it('applies settings and keeps the target file and name', () => {
+  it('applies settings and keeps the target file, name and colour', () => {
     const target = defaultSlot('C:\\b.wav', 'b');
     const out = applyPreset(target, presetFromSlot('x', slot));
-    expect(out).toEqual({ ...slot, file: 'C:\\b.wav', name: 'b' });
+    expect(out).toEqual({ ...slot, file: 'C:\\b.wav', name: 'b', color: target.color });
     expect(target.volume).toBe(100); // not mutated
   });
 
@@ -32,7 +32,7 @@ describe('settings presets', () => {
     const repaired = parsePresets(
       JSON.stringify({ version: 1, presets: [{ name: 'ok', volume: 999, mode: 'nope' }, { volume: 1 }, 'junk'] }),
     );
-    expect(repaired).toEqual([{ name: 'ok', mode: 'oneshot', volume: 300, pan: 0, start: 0, end: null, loop: false, group: 0 }]);
+    expect(repaired).toEqual([{ name: 'ok', mode: 'oneshot', volume: 300, pan: 0, start: 0, end: null, loop: false, group: 0, kills: 0, fadeOut: false, fadeSeconds: 1 }]);
   });
 
   it('returns an empty list for unreadable files', () => {

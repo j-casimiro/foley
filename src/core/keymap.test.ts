@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseKeymap, serializeKeymap } from './keymap';
+import { KEY_COLORS } from './colors';
 import { MAX_GROUP } from './groups';
 import { defaultSlot, emptyKeymap, type Keymap } from './types';
 
@@ -8,8 +9,7 @@ describe('keymap JSON', () => {
     const km: Keymap = emptyKeymap();
     km.masterVolume = 250;
     km.slots.KeyA = { ...defaultSlot('C:\\sfx\\horn.wav', 'horn'), mode: 'hold', volume: 150, pan: -40, start: 0.5, end: 2, loop: true };
-    km.slots['Shift+KeyA'] = { ...defaultSlot('C:\\sfx\\bell.mp3', 'bell'), group: 3 };
-    km.arrangement = { KeyA: 'KeyS', KeyS: 'KeyA' };
+    km.slots['Shift+KeyA'] = { ...defaultSlot('C:\\sfx\\bell.mp3', 'bell'), group: 3, mode: 'sustain', kills: 2, fadeOut: true, fadeSeconds: 1.5, color: '#00ff88' };
     expect(parseKeymap(serializeKeymap(km))).toEqual(km);
   });
 
@@ -64,11 +64,19 @@ describe('keymap JSON', () => {
     expect(km.slots.KeyD?.group).toBe(0);
   });
 
-  it('keeps a valid tile arrangement and resets a broken one', () => {
-    const ok = parseKeymap(JSON.stringify({ version: 1, slots: {}, arrangement: { KeyA: 'KeyS', KeyS: 'KeyA' } }));
-    expect(ok.arrangement).toEqual({ KeyA: 'KeyS', KeyS: 'KeyA' });
-    const bad = parseKeymap(JSON.stringify({ version: 1, slots: {}, arrangement: { KeyA: 'KeyS' } }));
-    expect(bad.arrangement).toEqual({});
-    expect(parseKeymap(JSON.stringify({ version: 1, slots: {} })).arrangement).toEqual({});
+  it('ignores the old tile arrangement (sounds stay on their keys)', () => {
+    const km = parseKeymap(JSON.stringify({ version: 1, slots: { KeyA: { file: 'a.wav' } }, arrangement: { KeyA: 'KeyS', KeyS: 'KeyA' } }));
+    expect(km).not.toHaveProperty('arrangement');
+    expect(km.slots.KeyA?.file).toBe('a.wav');
+  });
+
+  it('fills new fields for older boards: random colour, no autokill, no fade', () => {
+    const km = parseKeymap(JSON.stringify({ version: 1, slots: { KeyA: { file: 'a.wav' } } }), () => 0);
+    expect(km.slots.KeyA).toMatchObject({ kills: 0, fadeOut: false, fadeSeconds: 1, color: KEY_COLORS[0] });
+  });
+
+  it('repairs bad new fields', () => {
+    const km = parseKeymap(JSON.stringify({ version: 1, slots: { KeyA: { file: 'a.wav', kills: 77, fadeOut: 'yes', fadeSeconds: -4, color: 'pink', mode: 'weird' } } }), () => 0);
+    expect(km.slots.KeyA).toMatchObject({ kills: MAX_GROUP, fadeOut: false, fadeSeconds: 0.1, color: KEY_COLORS[0], mode: 'oneshot' });
   });
 });

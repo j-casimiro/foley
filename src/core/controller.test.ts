@@ -127,4 +127,38 @@ describe('KeyController', () => {
     ctl.keyUp('KeyA');
     expect(player.log).toEqual(['start KeyA', 'stopAll']);
   });
+
+  describe('sustain', () => {
+    it('starts on every press and ignores release (the engine layers the copies)', () => {
+      modes.KeyA = 'sustain';
+      ctl.keyDown('KeyA', false, false);
+      ctl.keyUp('KeyA');
+      ctl.keyDown('KeyA', false, false);
+      expect(player.log).toEqual(['start KeyA', 'start KeyA']);
+    });
+  });
+
+  describe('stopKey (Alt + key)', () => {
+    it('stops that slot in any mode', () => {
+      modes.KeyA = 'oneshot';
+      modes['Shift+KeyB'] = 'sustain';
+      ctl.keyDown('KeyA', false, false);
+      ctl.stopKey('KeyA', false);
+      ctl.stopKey('KeyB', true);
+      expect(player.log).toEqual(['start KeyA', 'stop KeyA', 'stop Shift+KeyB']);
+    });
+
+    it('forgets a held key so its release does not stop it twice', () => {
+      modes.KeyA = 'hold';
+      ctl.keyDown('KeyA', false, false);
+      ctl.stopKey('KeyA', false);
+      ctl.keyUp('KeyA');
+      expect(player.log).toEqual(['start KeyA', 'stop KeyA']);
+    });
+
+    it('ignores empty keys', () => {
+      ctl.stopKey('KeyQ', false);
+      expect(player.log).toEqual([]);
+    });
+  });
 });

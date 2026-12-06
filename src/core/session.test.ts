@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_GROUP } from './groups';
 import { presetFromSlot } from './presets';
 import { BoardSession } from './session';
+import { KEY_COLORS } from './colors';
 import { defaultSlot, emptyKeymap } from './types';
 
 describe('BoardSession', () => {
   let s: BoardSession;
   beforeEach(() => {
-    s = new BoardSession();
+    s = new BoardSession(() => 0);
   });
 
   it('starts empty, clean and untitled', () => {
@@ -21,7 +22,7 @@ describe('BoardSession', () => {
     it('creates a default slot named after the file and marks dirty', () => {
       const id = s.assignFile('KeyA', false, 'C:\\sfx\\Air Horn.wav');
       expect(id).toBe('KeyA');
-      expect(s.slot('KeyA')).toEqual(defaultSlot('C:\\sfx\\Air Horn.wav', 'Air Horn'));
+      expect(s.slot('KeyA')).toEqual(defaultSlot('C:\\sfx\\Air Horn.wav', 'Air Horn', KEY_COLORS[0]));
       expect(s.dirty).toBe(true);
     });
 
@@ -30,11 +31,18 @@ describe('BoardSession', () => {
       expect(s.slot('KeyA')).toBeUndefined();
     });
 
-    it('replacing a sound keeps mode/volume/pan/loop/group but resets the trim and name', () => {
+    it('replacing a sound keeps the settings and colour but resets the trim and name', () => {
       s.assignFile('KeyA', false, '/x/a.wav');
-      s.updateSlot('KeyA', { mode: 'hold', volume: 150, pan: 30, loop: true, start: 1, end: 2, name: 'Custom', group: 4 });
+      const kept = { mode: 'hold', volume: 150, pan: 30, loop: true, group: 4, kills: 2, fadeOut: true, fadeSeconds: 3, color: '#123456' } as const;
+      s.updateSlot('KeyA', { ...kept, start: 1, end: 2, name: 'Custom' });
       s.assignFile('KeyA', false, '/x/b.wav');
-      expect(s.slot('KeyA')).toEqual({ file: '/x/b.wav', name: 'b', mode: 'hold', volume: 150, pan: 30, loop: true, start: 0, end: null, group: 4 });
+      expect(s.slot('KeyA')).toEqual({ file: '/x/b.wav', name: 'b', ...kept, start: 0, end: null });
+    });
+
+    it('gives each new sound a random palette colour', () => {
+      const r = new BoardSession(() => 0.5);
+      r.assignFile('KeyA', false, '/x/a.wav');
+      expect(r.slot('KeyA')?.color).toBe(KEY_COLORS[Math.floor(0.5 * KEY_COLORS.length)]);
     });
   });
 
@@ -168,28 +176,50 @@ describe('BoardSession', () => {
     });
   });
 
-  describe('rearranging tiles', () => {
-    it('swaps tile positions without touching the sounds', () => {
+  describe('moving sounds (drag and drop)', () => {
+    it('moves a sound with its settings to an empty key', () => {
       s.assignFile('KeyA', false, '/x/a.wav');
+      s.updateSlot('KeyA', { volume: 150, color: '#abcdef' });
       s.markSaved(null);
-      expect(s.swapTiles('KeyA', 'KeyS')).toBe(true);
-      expect(s.keymap.arrangement).toEqual({ KeyA: 'KeyS', KeyS: 'KeyA' });
-      expect(s.slot('KeyA')?.file).toBe('/x/a.wav');
-      expect(s.slot('KeyS')).toBeUndefined();
+      expect(s.moveSound('KeyA', 'KeyS', false)).toBe(true);
+      expect(s.slot('KeyA')).toBeUndefined();
+      expect(s.slot('KeyS')).toMatchObject({ file: '/x/a.wav', volume: 150, color: '#abcdef' });
       expect(s.dirty).toBe(true);
     });
 
-    it('ignores swaps that change nothing', () => {
-      expect(s.swapTiles('KeyA', 'KeyA')).toBe(false);
-      expect(s.swapTiles('Escape', 'KeyA')).toBe(false);
-      expect(s.dirty).toBe(false);
+    it('swaps with the sound already on the target key', () => {
+      s.assignFile('KeyA', false, '/x/a.wav');
+      s.assignFile('KeyS', false, '/x/s.wav');
+      s.moveSound('KeyA', 'KeyS', false);
+      expect(s.slot('KeyA')?.file).toBe('/x/s.wav');
+      expect(s.slot('KeyS')?.file).toBe('/x/a.wav');
     });
 
-    it('resetArrangement restores the standard keyboard', () => {
-      s.swapTiles('KeyA', 'KeyS');
-      s.resetArrangement();
-      expect(s.keymap.arrangement).toEqual({});
+    it('works on the Shift layer only', () => {
+      s.assignFile('KeyA', true, '/x/a.wav');
+      s.assignFile('KeyA', false, '/x/normal.wav');
+      s.moveSound('KeyA', 'KeyS', true);
+      expect(s.slot('Shift+KeyS')?.file).toBe('/x/a.wav');
+      expect(s.slot('KeyA')?.file).toBe('/x/normal.wav');
     });
+
+    it('ignores moves from an empty key or onto itself', () => {
+      s.assignFile('KeyA', false, '/x/a.wav');
+      s.markSaved(null);
+      expect(s.moveSound('KeyQ', 'KeyA', false)).toBe(false);
+      expect(s.moveSound('KeyA', 'KeyA', false)).toBe(false);
+      expect(s.dirty).toBe(false);
+    });
+  });
+
+  it('updateSlot sets autokill group, fade out and colour, clamped', () => {
+    s.assignFile('KeyA', false, '/x/a.wav');
+    s.updateSlot('KeyA', { kills: 3, fadeOut: true, fadeSeconds: 2, color: '#FFAA00', mode: 'sustain' });
+    expect(s.slot('KeyA')).toMatchObject({ kills: 3, fadeOut: true, fadeSeconds: 2, color: '#ffaa00', mode: 'sustain' });
+    s.updateSlot('KeyA', { kills: 99, fadeSeconds: 999, color: 'nope' });
+    expect(s.slot('KeyA')).toMatchObject({ kills: MAX_GROUP, fadeSeconds: 10, color: '#ffaa00' });
+    s.updateSlot('KeyA', { fadeSeconds: 0 });
+    expect(s.slot('KeyA')?.fadeSeconds).toBe(0.1);
   });
 
   it('updateSlot sets the exclusive group as a whole number 0..MAX_GROUP', () => {
@@ -210,13 +240,12 @@ describe('BoardSession', () => {
       expect(s.slot('KeyA')?.file).toBe('/x/a.wav');
     });
 
-    it('reverts a tile swap and a layout reset', () => {
-      s.swapTiles('KeyA', 'KeyS');
-      s.resetArrangement();
+    it('reverts moving a sound', () => {
+      s.assignFile('KeyA', false, '/x/a.wav');
+      s.moveSound('KeyA', 'KeyS', false);
       s.undo();
-      expect(s.keymap.arrangement).toEqual({ KeyA: 'KeyS', KeyS: 'KeyA' });
-      s.undo();
-      expect(s.keymap.arrangement).toEqual({});
+      expect(s.slot('KeyA')?.file).toBe('/x/a.wav');
+      expect(s.slot('KeyS')).toBeUndefined();
     });
 
     it('reverts assigning a file', () => {
@@ -227,12 +256,12 @@ describe('BoardSession', () => {
 
     it('undoes several steps in order and reports when there is nothing left', () => {
       s.assignFile('KeyA', false, '/x/a.wav');
-      s.swapTiles('KeyA', 'KeyB');
-      s.clearSlot('KeyA');
+      s.moveSound('KeyA', 'KeyB', false);
+      s.clearSlot('KeyB');
+      expect(s.undo()).toBe(true);
+      expect(s.slot('KeyB')).toBeDefined();
       expect(s.undo()).toBe(true);
       expect(s.slot('KeyA')).toBeDefined();
-      expect(s.undo()).toBe(true);
-      expect(s.keymap.arrangement).toEqual({});
       expect(s.undo()).toBe(true);
       expect(s.slot('KeyA')).toBeUndefined();
       expect(s.undo()).toBe(false);

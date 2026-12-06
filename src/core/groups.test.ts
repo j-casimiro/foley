@@ -35,4 +35,22 @@ describe('exclusive groups', () => {
     expect(groupStops('KeyZ', slots, ['KeyA'])).toEqual([]);
     expect(groupStops('KeyA', slots, ['KeyX'])).toEqual([]);
   });
+
+  describe('autokill (stop another group when played)', () => {
+    const k = {
+      Kill: { group: 0, kills: 2 },
+      Member: { group: 2, kills: 2 },
+      KeyD: { group: 2 },
+      KeyE: { group: 2 },
+      KeyA: { group: 1 },
+    };
+
+    it('stops every playing key in the killed group, without joining it', () => {
+      expect(groupStops('Kill', k, ['KeyD', 'KeyE', 'KeyA']).sort()).toEqual(['KeyD', 'KeyE']);
+    });
+
+    it('a key that kills its own group still never stops itself', () => {
+      expect(groupStops('Member', k, ['Member', 'KeyD']).sort()).toEqual(['KeyD']);
+    });
+  });
 });

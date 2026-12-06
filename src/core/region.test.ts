@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampRegion } from './region';
+import { clampRegion, playPosition, timeToRegionEnd } from './region';
 
 describe('clampRegion', () => {
   it('passes a valid region through', () => {
@@ -29,5 +29,25 @@ describe('clampRegion', () => {
 
   it('treats NaN/Infinity as defaults', () => {
     expect(clampRegion(Number.NaN, Number.POSITIVE_INFINITY, 10)).toEqual({ start: 0, end: 10, adjusted: true });
+  });
+});
+
+describe('playback position', () => {
+  const region = { start: 1, end: 3 };
+
+  it('without loop: start + elapsed, capped at the end', () => {
+    expect(playPosition(0.5, region, false)).toBeCloseTo(1.5);
+    expect(playPosition(5, region, false)).toBeCloseTo(3);
+  });
+
+  it('with loop: wraps inside the region', () => {
+    expect(playPosition(2.5, region, true)).toBeCloseTo(1.5);
+    expect(playPosition(4, region, true)).toBeCloseTo(1);
+  });
+
+  it('timeToRegionEnd: how long until the current pass reaches the end', () => {
+    expect(timeToRegionEnd(0.5, region)).toBeCloseTo(1.5);
+    expect(timeToRegionEnd(2.5, region)).toBeCloseTo(1.5);
+    expect(timeToRegionEnd(4, region)).toBeCloseTo(2);
   });
 });
