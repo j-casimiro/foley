@@ -15,7 +15,7 @@ function StatusBar() {
       >
         {status.msg}
       </span>
-      <span className="shrink-0 text-muted-foreground/70">Foley · by Jehu Casimiro · GPLv3</span>
+      <span className="shrink-0 text-muted-foreground/70">PaNorth Keys · by Jehu Casimiro · GPLv3</span>
     </footer>
   );
 }

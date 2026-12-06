@@ -78,7 +78,7 @@ export function Header() {
   return (
     <header className="border-b bg-card/50">
       <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
-        <strong className="text-[15px]">Foley</strong>
+        <strong className="text-[15px]">PaNorth Keys</strong>
         <span className="text-sm text-muted-foreground">{store.session.displayName()}</span>
         {store.session.dirty && <Badge variant="secondary">unsaved</Badge>}
         <span className="flex-1" />

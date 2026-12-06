@@ -81,7 +81,7 @@ export class Store {
   notify(): void {
     this.version++;
     const mark = this.session.dirty ? ' •' : '';
-    document.title = `Foley — ${this.session.displayName()}${mark}`;
+    document.title = `PaNorth Keys — ${this.session.displayName()}${mark}`;
     for (const fn of this.listeners) fn();
   }
 

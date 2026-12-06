@@ -100,7 +100,7 @@ function createWindow(): BrowserWindow {
     minHeight: 600,
     backgroundColor: '#111317',
     show: !SMOKE,
-    title: 'Foley',
+    title: 'PaNorth Keys',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
