@@ -15,7 +15,11 @@ createRoot(document.getElementById('root')!).render(
 
 void store.init().then(async () => {
   if (!new URLSearchParams(location.search).has('smoke')) return;
-  const audio = await runAudioSelfTest();
-  const ui = await runUiSelfTest(store);
-  window.soundboard.smokeResult({ ok: audio.ok && ui.ok, details: [...audio.details, ...ui.details] });
+  try {
+    const audio = await runAudioSelfTest();
+    const ui = await runUiSelfTest(store);
+    window.soundboard.smokeResult({ ok: audio.ok && ui.ok, details: [...audio.details, ...ui.details] });
+  } catch (e) {
+    window.soundboard.smokeResult({ ok: false, details: [`FAIL self-test crashed: ${e instanceof Error ? e.stack : String(e)}`] });
+  }
 });

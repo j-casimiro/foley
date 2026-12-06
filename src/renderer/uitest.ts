@@ -243,7 +243,7 @@ export async function runUiSelfTest(app: Store): Promise<{ ok: boolean; details:
   check('DEL while typing in a field does not delete the sound', !!app.session.slot('KeyA'));
   field.remove();
 
-  // Drag-and-drop rearranges tiles on screen; each key keeps its sound and physical key.
+  // Drag-and-drop moves the sound to another key; the keys themselves never move.
   const drag = async (from: string, to: string) => {
     const dt = new DataTransfer();
     key(from)?.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
@@ -258,19 +258,59 @@ export async function runUiSelfTest(app: Store): Promise<{ ok: boolean; details:
   };
   const homeA = box('KeyA');
   const homeS = box('KeyS');
+  app.session.clearSlot('KeyS');
   await drag('KeyA', 'KeyS');
-  check('dragging tile A onto S swaps their places on screen', box('KeyA') === homeS && box('KeyS') === homeA, `A ${box('KeyA')} (want ${homeS})`);
-  check('the sound stays on its key after a tile swap', app.session.slot('KeyA')?.file === fake && !app.session.slot('KeyS'));
+  check('drag: dropping A on an empty S moves the sound to S', app.session.slot('KeyS')?.file === fake && !app.session.slot('KeyA'));
+  check('drag: the keys stay in place', box('KeyA') === homeA && box('KeyS') === homeS, `A ${box('KeyA')} (want ${homeA})`);
+  check('drag: no "Reset layout" button any more', !document.getElementById('resetLayout'));
   app.engine.stopAll();
-  await press('KeyA');
-  check('the physical key still plays its own sound after a swap', app.engine.isPlaying('KeyA'));
+  await press('KeyS');
+  check('drag: the moved sound plays from its new key', app.engine.isPlaying('KeyS'));
   app.engine.stopAll();
+  app.session.assignFile('KeyA', false, 'C:\\test\\normal.wav');
+  app.refreshAll();
+  await drag('KeyA', 'KeyS');
+  check('drag: dropping on a key that has a sound swaps the two', app.session.slot('KeyS')?.file === 'C:\\test\\normal.wav' && app.session.slot('KeyA')?.file === fake);
   await press('KeyZ', { ctrlKey: true });
-  check('Ctrl+Z undoes a tile swap', box('KeyA') === homeA);
-  await drag('KeyA', 'KeyS');
-  (document.getElementById('resetLayout') as HTMLButtonElement | null)?.click();
+  check('drag: Ctrl+Z undoes a move', app.session.slot('KeyA')?.file === 'C:\\test\\normal.wav' && app.session.slot('KeyS')?.file === fake);
+  app.session.assignFile('KeyA', false, fake);
+  app.refreshAll();
   await settle();
-  check('Reset layout restores the standard keyboard', box('KeyA') === homeA && box('KeyS') === homeS);
+
+  // Double-click plays; Alt + key stops.
+  key('KeyA')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+  await settle();
+  check('double-clicking a key plays it', app.engine.isPlaying('KeyA'));
+  await press('KeyA', { altKey: true });
+  check('Alt + key stops that key', !app.engine.isPlaying('KeyA'));
+  await press('KeyA', { altKey: true });
+  check('Alt + key never starts a key', !app.engine.isPlaying('KeyA'));
+  app.engine.stopAll();
+
+  // Colours: each sound gets a colour; right-click to change it or rename the key.
+  const tint = (code: string) => key(code)?.dataset.color ?? '';
+  check('keys get a colour by default', /^#[0-9a-f]{6}$/.test(tint('KeyA')), tint('KeyA'));
+  const openMenu = async (code: string) => {
+    const r = key(code)!.getBoundingClientRect();
+    key(code)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 5, clientY: r.top + 5 }));
+    await settle();
+    return document.querySelector<HTMLElement>('[role="menu"]');
+  };
+  const menu = await openMenu('KeyA');
+  check('right-click opens the key menu', !!menu);
+  const swatch = [...document.querySelectorAll<HTMLElement>('[role="menu"] [data-swatch]')].find((el) => el.dataset.swatch !== app.session.slot('KeyA')?.color);
+  swatch?.click();
+  await settle();
+  check('key menu: picking a swatch sets the key colour', !!swatch && app.session.slot('KeyA')?.color === swatch.dataset.swatch && tint('KeyA') === swatch.dataset.swatch);
+  const realAsk = app.prompts.askName;
+  app.prompts.askName = async () => 'Airhorn';
+  await openMenu('KeyA');
+  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('Rename'))?.click();
+  await sleep(100);
+  app.prompts.askName = realAsk;
+  check('key menu: Rename sets the name shown on the key', app.session.slot('KeyA')?.name === 'Airhorn' && !!key('KeyA')?.textContent?.includes('Airhorn'));
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle();
 
   // Exclusive groups: starting a key stops the others in its group.
   for (const c of ['KeyG', 'KeyH', 'KeyJ']) app.session.assignFile(c, false, fake);
@@ -284,7 +324,7 @@ export async function runUiSelfTest(app: Store): Promise<{ ok: boolean; details:
   check('group: starting H (group 1) stops G (group 1)', !app.engine.isPlaying('KeyG') && app.engine.isPlaying('KeyH'));
   await press('KeyJ');
   check('group: a different group keeps playing', app.engine.isPlaying('KeyH') && app.engine.isPlaying('KeyJ'));
-  check('group: tiles show their group', key('KeyG')?.querySelector('.group-badge')?.textContent === 'G1');
+  check('group: tiles show their group as a coloured dot', !!key('KeyG')?.querySelector('.group-dot[data-group="1"]') && !key('KeyF')?.querySelector('.group-dot'));
   app.engine.stopAll();
 
   // Hiding the side panel gives the keyboard the full width.
@@ -363,7 +403,7 @@ export async function runUiSelfTest(app: Store): Promise<{ ok: boolean; details:
   check('board preset: Load with unsaved changes asks, then loads', discard && app.session.displayName() === 'Alpha', app.session.displayName());
 
   // Settings preset: pick it and apply to the selected key.
-  app.presets = [{ name: 'Loud loop', mode: 'toggle', volume: 220, pan: -30, start: 0, end: null, loop: true, group: 0 }];
+  app.presets = [{ name: 'Loud loop', mode: 'toggle', volume: 220, pan: -30, start: 0, end: null, loop: true, group: 0, kills: 0, fadeOut: false, fadeSeconds: 1 }];
   pointer('KeyQ', 'pointerdown');
   pointer('KeyQ', 'pointerup');
   app.engine.stopAll();
@@ -374,6 +414,65 @@ export async function runUiSelfTest(app: Store): Promise<{ ok: boolean; details:
   await choose('group', 'Group 4');
   check('panel: group picker sets the key group', app.session.slot('KeyQ')?.group === 4, String(app.session.slot('KeyQ')?.group));
   check('settings preset: Apply copies settings to the key', app.session.slot('KeyQ')?.volume === 220 && app.session.slot('KeyQ')?.loop === true, JSON.stringify(app.session.slot('KeyQ')));
+
+  // ---- key panel: sliders, waveform trim, new modes ----
+  const sel = () => app.session.slot('KeyQ')!;
+  const dbl = (id: string) => document.getElementById(id)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  app.updateSelected({ volume: 40, pan: -60 });
+  await settle();
+  dbl('volSlider');
+  dbl('panSlider');
+  await settle();
+  check('double-click on volume resets it to 100%', sel().volume === 100, String(sel().volume));
+  check('double-click on pan centres it', sel().pan === 0, String(sel().pan));
+  const markAt = (id: string) => {
+    const s = document.getElementById(id)?.getBoundingClientRect();
+    const m = document.querySelector(`#${id} [data-mark]`)?.getBoundingClientRect();
+    return s && m ? (m.left + m.width / 2 - s.left) / s.width : NaN;
+  };
+  check('volume slider has a mark at 100%', Math.abs(markAt('volSlider') - 1 / 3) < 0.04, markAt('volSlider').toFixed(2));
+  check('pan slider has a mark in the middle', Math.abs(markAt('panSlider') - 0.5) < 0.04, markAt('panSlider').toFixed(2));
+  const panFill = () => document.querySelector<HTMLElement>('#panSlider [data-slot="slider-range"]')?.getBoundingClientRect().width ?? -1;
+  check('pan at centre highlights nothing', panFill() < 1, `${panFill()}px`);
+  app.updateSelected({ pan: -50 });
+  await settle();
+  const panBox = document.getElementById('panSlider')?.getBoundingClientRect() ?? new DOMRect();
+  const fillBox = document.querySelector<HTMLElement>('#panSlider [data-slot="slider-range"]')?.getBoundingClientRect() ?? new DOMRect(-1, 0, 0, 0);
+  check(
+    'pan highlights from the centre toward the side',
+    Math.abs((fillBox.right - panBox.left) / panBox.width - 0.5) < 0.05 && Math.abs((fillBox.left - panBox.left) / panBox.width - 0.25) < 0.05,
+    `${((fillBox.left - panBox.left) / panBox.width).toFixed(2)}–${((fillBox.right - panBox.left) / panBox.width).toFixed(2)}`,
+  );
+  app.updateSelected({ pan: 0 });
+
+  check('Start/End number fields are gone', !document.getElementById('startNum') && !document.getElementById('endNum'));
+  const wave = document.getElementById('waveform');
+  check('the panel shows the waveform', !!wave);
+  if (wave) {
+    const r = wave.getBoundingClientRect();
+    const at = (f: number) => ({ ...mouse, clientX: r.left + r.width * f, clientY: r.top + r.height / 2, pointerId: 1 });
+    wave.dispatchEvent(new PointerEvent('pointerdown', at(0.995)));
+    wave.dispatchEvent(new PointerEvent('pointermove', at(0.75)));
+    wave.dispatchEvent(new PointerEvent('pointerup', at(0.75)));
+    await settle();
+    check('dragging the end handle trims the end', Math.abs((sel().end ?? 99) - 1.5) < 0.05, String(sel().end));
+    wave.dispatchEvent(new PointerEvent('pointerdown', at(0.005)));
+    wave.dispatchEvent(new PointerEvent('pointermove', at(0.25)));
+    wave.dispatchEvent(new PointerEvent('pointerup', at(0.25)));
+    await settle();
+    check('dragging the start handle trims the start', Math.abs(sel().start - 0.5) < 0.05, String(sel().start));
+  }
+
+  check('mode list offers Sustain', await choose('mode', 'Sustain'));
+  check('Sustain mode is set from the panel', sel().mode === 'sustain', sel().mode);
+  check('autokill picker stops a chosen group', (await choose('kills', 'Group 3')) && sel().kills === 3, String(sel().kills));
+  (document.getElementById('fadeOut') as HTMLButtonElement | null)?.click();
+  await settle();
+  check('fade out can be switched on per key', sel().fadeOut === true);
+  await type('fadeSecs', '2.5');
+  check('fade out length is editable', sel().fadeSeconds === 2.5, String(sel().fadeSeconds));
+
+  check('the app credits its author', (document.body.textContent ?? '').includes('Jehu Casimiro'));
 
   return { ok, details };
 }
